@@ -1703,6 +1703,10 @@ def run_soak(minutes):
     polls = max(1, minutes * 60 // poll)
     max_temp_seen = max_vr_seen = 0.0
     errs = []
+    # Counter-reporting firmware has no rolling percentage to sample, so the
+    # soak used to watch temperature only and report the error as unavailable
+    # for its whole run -- on the one measurement it exists to confirm.
+    counter_reads = []
     for i in range(polls):
         time.sleep(poll)
         info = _quick_info()
@@ -1715,10 +1719,32 @@ def run_soak(minutes):
         max_vr_seen = max(max_vr_seen, vr)
         if ep is not None:
             errs.append(ep)
+        c = error_source.read_counters(info)
+        if c:
+            counter_reads.append(c)
         elapsed = (i + 1) * poll
-        er_txt = "n/a" if ep is None else f"{ep:.1f}%"
+        # Running rate since the soak began, rather than the rate over one
+        # thirty-second poll: at a BC01's output a single poll holds six or so
+        # results, and a number computed from that swings between 0 and 17%
+        # while telling you nothing.
+        running = (error_source.rate_from_delta(counter_reads[0], counter_reads[-1])
+                   if len(counter_reads) >= 2 else None)
+        if ep is not None:
+            er_txt = f"{ep:.1f}%"
+        elif running is not None:
+            er_txt = f"{running:.2f}%"
+        else:
+            er_txt = "n/a"
         print(YELLOW + f"  soak {elapsed // 60}m{elapsed % 60:02d}s: {t:.1f}°C  vr {vr:.0f}°C  err {er_txt}" + RESET)
     mean_err = sum(errs) / len(errs) if errs else None
+    if mean_err is None and len(counter_reads) >= 2:
+        # The whole soak as one window: the largest denominator available, and
+        # the figure the drift check should be made against.
+        mean_err = error_source.rate_from_delta(counter_reads[0], counter_reads[-1])
+        denom = error_source.window_denominator(counter_reads[0], counter_reads[-1])
+        warn = error_source.resolution_warning(denom, max_error_rate)
+        if warn:
+            print(YELLOW + "  " + warn + RESET)
     issues = []
     if max_temp_seen >= max_temp:
         issues.append(f"chip reached {max_temp_seen:.1f}°C (cap {max_temp})")
