@@ -101,6 +101,17 @@ check_mode = False            # read-only --check run: never mutate the device
 interrupted = False           # sticky: set on Ctrl+C, never cleared (gates the soak)
 
 
+def vunit():
+    """The core-voltage unit for the board in use.
+
+    Core voltage is millivolts on a Bitaxe and hundredths of a volt on a BC01,
+    where 120 means 1.20 V. Printing "120mV" for that is not a cosmetic slip --
+    it reads as a fifth of the real figure, which is exactly the sort of thing
+    someone tuning a miner acts on.
+    """
+    return profile["voltage_unit"] if profile else "mV"
+
+
 def parse_arguments():
     parser = argparse.ArgumentParser(description='Bitaxe Hashrate Benchmark Tool (error-aware)')
     parser.add_argument('bitaxe_ip', nargs='?', help='IP address of the miner (e.g., 192.168.2.26)')
@@ -111,7 +122,7 @@ def parse_arguments():
                         help='API password, for firmware that requires one (Stay Open). '
                              'Falls back to the MINER_API_PASSWORD environment variable.')
     parser.add_argument('-v', '--voltage', type=int, default=None,
-                        help='Initial voltage in mV (grid default: 1150; refine/efficiency default: device current)')
+                        help="Initial core voltage, in the board's own unit (Bitaxe mV, BC01 hundredths of a volt). Defaults to the profile, or the device's current setting in refine/efficiency.")
     parser.add_argument('-f', '--frequency', type=int, default=None,
                         help='Initial frequency in MHz (grid default: 500; refine/efficiency default: device current)')
     parser.add_argument('--mode', choices=['grid', 'refine', 'efficiency'], default='grid',
@@ -119,7 +130,7 @@ def parse_arguments():
                              "(sweep voltage up, drop frequency if thermally capped), or "
                              "'efficiency' trim voltage down on an already-healthy miner")
     parser.add_argument('--voltage-step', type=int, default=None,
-                        help='Voltage increment in mV (default: 20)')
+                        help="Voltage increment, in the board's own unit. Defaults to the profile.")
     parser.add_argument('--frequency-step', type=int, default=None,
                         help='Frequency increment in MHz (default: 25)')
     parser.add_argument('--dry-run', action='store_true',
@@ -584,7 +595,7 @@ def fetch_default_settings():
         asic_count = 1
 
     print(GREEN + f"Current settings determined:\n"
-                  f"  Core Voltage: {default_voltage}mV\n"
+                  f"  Core Voltage: {default_voltage}{vunit()}\n"
                   f"  Frequency: {default_frequency}MHz\n"
                   f"  ASIC Configuration: {small_core_count * asic_count} total cores" + RESET)
 
@@ -739,7 +750,7 @@ def apply_settings(core_voltage, frequency):
         got_v = info.get("coreVoltage") if info else "?"
         got_f = info.get("frequency") if info else "?"
         print(YELLOW + f"Applied settings not confirmed (attempt {attempt + 1}/2): requested "
-                       f"{core_voltage}mV/{frequency}MHz, device reports {got_v}mV/{got_f}MHz." + RESET)
+                       f"{core_voltage}{vunit()}/{frequency}MHz, device reports {got_v}{vunit()}/{got_f}MHz." + RESET)
     return False, "APPLY_FAILED"
 
 
@@ -929,7 +940,7 @@ def _finalize_window(hash_rates, temperatures, power_consumptions, vr_temps,
 
 def benchmark_iteration(core_voltage, frequency):
     current_time = time.strftime("%H:%M:%S")
-    print(GREEN + f"[{current_time}] Starting benchmark for Core Voltage: {core_voltage}mV, Frequency: {frequency}MHz" + RESET)
+    print(GREEN + f"[{current_time}] Starting benchmark for Core Voltage: {core_voltage}{vunit()}, Frequency: {frequency}MHz" + RESET)
     hash_rates = []
     temperatures = []
     power_consumptions = []
@@ -1054,7 +1065,7 @@ def benchmark_iteration(core_voltage, frequency):
         status_line = (
             f"[{sample + 1:2d}/{total_samples:2d}] "
             f"{percentage_progress:5.1f}% | "
-            f"CV: {core_voltage:4d}mV | "
+            f"CV: {core_voltage:4d}{vunit()} | "
             f"F: {frequency:4d}MHz | "
             f"H: {int(hash_rate):4d} GH/s | "
             f"IV: {int(voltage):4d}mV | "
@@ -1246,7 +1257,7 @@ def reset_to_best_setting():
         print(YELLOW + f"Warning: no setting met all limits ({', '.join(why)}); "
                        f"applying the least-bad result found." + RESET)
     print(GREEN + f"Applying the best settings from benchmarking:\n"
-                  f"  Core Voltage: {best_voltage}mV\n"
+                  f"  Core Voltage: {best_voltage}{vunit()}\n"
                   f"  Frequency: {best_frequency}MHz\n"
                   f"  Efficiency: {best_result['efficiencyJTH']:.2f} J/TH | Error: {er_str}" + RESET)
     # set_system_settings already restarts; no extra reboot needed here.
@@ -1259,7 +1270,7 @@ def _fmt_row(r):
     gate = "ok " if r.get("passedErrorGate") else "OVER"
     vr = r.get("averageVRTemp")
     vr_str = f"{vr:4.1f}" if vr is not None else "  - "
-    return (f"  {r['coreVoltage']:4d}mV  {r['frequency']:4d}MHz  "
+    return (f"  {r['coreVoltage']:4d}{vunit()}  {r['frequency']:4d}MHz  "
             f"{r['averageHashRate']:7.1f}GH  {r['efficiencyJTH']:5.2f}J/TH  "
             f"err {er_str} [{gate}]  T {r['averageTemperature']:4.1f}  VR {vr_str}")
 
@@ -1288,7 +1299,7 @@ def print_summary():
         er = best.get("errorRate")
         er_str = f"{er:.2f}%" if er is not None else "n/a"
         print(GREEN + f"\nSelected best (error-gate {max_error_rate:.1f}% -> efficiency):" + RESET)
-        print(GREEN + f"  {best['coreVoltage']}mV / {best['frequency']}MHz | "
+        print(GREEN + f"  {best['coreVoltage']}{vunit()} / {best['frequency']}MHz | "
                       f"{best['averageHashRate']:.1f} GH/s | {best['efficiencyJTH']:.2f} J/TH | error {er_str}" + RESET)
     print_cooling_verdict(results)
 
@@ -1410,7 +1421,7 @@ def run_grid():
     while current_voltage <= max_allowed_voltage and current_frequency <= max_allowed_frequency:
         if resume_enabled and already_tested(current_voltage, current_frequency):
             rec = _recorded(current_voltage, current_frequency)
-            print(YELLOW + f"Resume: skipping already-tested {current_voltage}mV / {current_frequency}MHz" + RESET)
+            print(YELLOW + f"Resume: skipping already-tested {current_voltage}{vunit()} / {current_frequency}MHz" + RESET)
             # Replay the same branch the live run would have taken from this combo.
             if rec is not None and not combo_passes(rec):
                 if current_voltage + voltage_increment <= max_allowed_voltage:
@@ -1438,14 +1449,14 @@ def run_grid():
                     current_frequency -= frequency_increment
                     why = "hashrate" if not res.get("hashrateWithinTolerance", True) else "error rate"
                     print(YELLOW + f"{why} out of range. Decreasing frequency to {current_frequency}MHz "
-                                   f"and increasing voltage to {current_voltage}mV" + RESET)
+                                   f"and increasing voltage to {current_voltage}{vunit()}" + RESET)
                 else:
                     break
         elif reason in THERMAL_REASONS:
             # Thermally capped. Lower frequencies at this voltage were already tested
             # on the way up, and adding voltage here would only add heat, so stop.
             # Use --mode refine to push a thermally-limited chip.
-            print(GREEN + f"Thermally capped ({reason}) at {current_voltage}mV / {current_frequency}MHz; "
+            print(GREEN + f"Thermally capped ({reason}) at {current_voltage}{vunit()} / {current_frequency}MHz; "
                           f"stopping the sweep. Use --mode refine for a thermally-limited chip." + RESET)
             break
         else:
@@ -1469,11 +1480,11 @@ def _refine_probe_down(frequency, start_voltage):
         if res is None:
             return  # thermal/limit/blip while probing down - stop
         if combo_passes(res):
-            print(GREEN + f"{voltage}mV also clears the ceiling - trying lower for efficiency." + RESET)
+            print(GREEN + f"{voltage}{vunit()} also clears the ceiling - trying lower for efficiency." + RESET)
             voltage -= voltage_increment
         else:
-            print(YELLOW + f"{voltage}mV no longer clears the ceiling; "
-                           f"lowest passer is {voltage + voltage_increment}mV." + RESET)
+            print(YELLOW + f"{voltage}{vunit()} no longer clears the ceiling; "
+                           f"lowest passer is {voltage + voltage_increment}{vunit()}." + RESET)
             return
 
 
@@ -1487,7 +1498,7 @@ def _refine_sweep_at(frequency):
     while min_allowed_voltage <= voltage <= max_allowed_voltage:
         if resume_enabled and already_tested(voltage, frequency):
             rec = _recorded(voltage, frequency)
-            print(YELLOW + f"Resume: skipping already-tested {voltage}mV / {frequency}MHz" + RESET)
+            print(YELLOW + f"Resume: skipping already-tested {voltage}{vunit()} / {frequency}MHz" + RESET)
             # Replay the recorded outcome: a known passer ends this frequency;
             # a known failure means keep climbing voltage.
             if rec is not None and combo_passes(rec):
@@ -1506,21 +1517,21 @@ def _refine_sweep_at(frequency):
 
         if res is not None:
             if combo_passes(res):
-                print(GREEN + f"Found stable low-error setting at {voltage}mV / {frequency}MHz." + RESET)
+                print(GREEN + f"Found stable low-error setting at {voltage}{vunit()} / {frequency}MHz." + RESET)
                 if first:
                     _refine_probe_down(frequency, voltage)
                 return "passed"
             if error_and_hashrate_ok(res):
                 # Error and hashrate are fine; it only lacks thermal headroom.
                 # Adding voltage would add heat, so lower the frequency instead.
-                print(YELLOW + f"{voltage}mV/{frequency}MHz is within error/hashrate but runs too "
+                print(YELLOW + f"{voltage}{vunit()}/{frequency}MHz is within error/hashrate but runs too "
                                f"warm; treating as thermally capped." + RESET)
                 return "capped"
             # Over ceiling / low hashrate (incl. an early-aborted partial window):
             # needs more voltage.
             voltage += voltage_increment
             first = False
-            print(YELLOW + f"Raising voltage to {voltage}mV to reduce error / stabilize." + RESET)
+            print(YELLOW + f"Raising voltage to {voltage}{vunit()} to reduce error / stabilize." + RESET)
         elif reason in THERMAL_REASONS:
             return "capped"
         else:
@@ -1537,7 +1548,7 @@ def run_refine():
     cooling is the limit."""
     frequency = initial_frequency
     print(GREEN + f"Refine mode: starting at {frequency}MHz, sweeping voltage from "
-                  f"{initial_voltage}mV (ceiling {max_error_rate:.1f}% error, {max_temp}°C)." + RESET)
+                  f"{initial_voltage}{vunit()} (ceiling {max_error_rate:.1f}% error, {max_temp}°C)." + RESET)
 
     consecutive_caps = 0
     while frequency >= min_allowed_frequency:
@@ -1580,7 +1591,7 @@ def run_efficiency():
     frequency = initial_frequency
     voltage = initial_voltage
     print(GREEN + f"Efficiency mode: {frequency}MHz fixed, trimming voltage down from "
-                  f"{voltage}mV while staying under {max_error_rate:.1f}% error." + RESET)
+                  f"{voltage}{vunit()} while staying under {max_error_rate:.1f}% error." + RESET)
 
     if resume_enabled and already_tested(voltage, frequency):
         res = _recorded(voltage, frequency)
@@ -1606,11 +1617,11 @@ def run_efficiency():
         if res is None:
             break
         if combo_passes(res):
-            print(GREEN + f"{voltage}mV still clears the ceiling - trying lower for efficiency." + RESET)
+            print(GREEN + f"{voltage}{vunit()} still clears the ceiling - trying lower for efficiency." + RESET)
             voltage -= voltage_increment
         else:
-            print(YELLOW + f"{voltage}mV drops below the ceiling; leanest passer is "
-                           f"{voltage + voltage_increment}mV." + RESET)
+            print(YELLOW + f"{voltage}{vunit()} drops below the ceiling; leanest passer is "
+                           f"{voltage + voltage_increment}{vunit()}." + RESET)
             break
 
 
@@ -1619,7 +1630,7 @@ def run_check():
     without changing voltage/frequency or rebooting. Nothing is applied or
     restored - the device keeps running exactly as it was."""
     voltage, frequency = default_voltage, default_frequency
-    print(GREEN + f"Health check: measuring the current setting {voltage}mV / {frequency}MHz "
+    print(GREEN + f"Health check: measuring the current setting {voltage}{vunit()} / {frequency}MHz "
                   f"over ~{benchmark_time}s - no changes, no reboot." + RESET)
     r = benchmark_iteration(voltage, frequency)
     if not r["ok"]:
@@ -1643,7 +1654,7 @@ def run_check():
         why = (" - " + ", ".join(f"{n}x {reason}" for reason, n in
                                  sorted(rr.items(), key=lambda kv: -kv[1]))) if rr else ""
         rej = f"\n  Rejects:    {rd} pool share(s) refused this window{why}"
-    print(GREEN + f"\nCurrent setting: {voltage}mV / {frequency}MHz{partial}\n"
+    print(GREEN + f"\nCurrent setting: {voltage}{vunit()} / {frequency}MHz{partial}\n"
                   f"  Hashrate:   {r['averageHashRate']:.1f} GH/s{hstd}\n"
                   f"  Efficiency: {r['efficiencyJTH']:.2f} J/TH\n"
                   f"  Error:      {er} [{gate} @ {max_error_rate:.1f}%]\n"
@@ -1662,7 +1673,7 @@ def run_soak(minutes):
         print(YELLOW + "Soak: device not reachable; skipping." + RESET)
         return
     v, f = info.get("coreVoltage"), info.get("frequency")
-    print(GREEN + f"\nSoak verify: watching {v}mV / {f}MHz for {minutes} min at steady state "
+    print(GREEN + f"\nSoak verify: watching {v}{vunit()} / {f}MHz for {minutes} min at steady state "
                   f"(no reboot)..." + RESET)
     poll = 30
     polls = max(1, minutes * 60 // poll)
@@ -1836,8 +1847,8 @@ def main():
         initial_voltage = args.voltage if args.voltage is not None else 1150
 
     if not (min_allowed_voltage <= initial_voltage <= max_allowed_voltage):
-        raise ValueError(RED + f"Error: Initial voltage {initial_voltage}mV outside allowed range "
-                               f"{min_allowed_voltage}-{max_allowed_voltage}mV." + RESET)
+        raise ValueError(RED + f"Error: Initial voltage {initial_voltage}{vunit()} outside allowed range "
+                               f"{min_allowed_voltage}-{max_allowed_voltage}{vunit()}." + RESET)
     if not (min_allowed_frequency <= initial_frequency <= max_allowed_frequency):
         raise ValueError(RED + f"Error: Initial frequency {initial_frequency}MHz outside allowed range "
                                f"{min_allowed_frequency}-{max_allowed_frequency}MHz." + RESET)
@@ -1846,8 +1857,8 @@ def main():
         print(GREEN + "Dry run - resolved plan (no device changes will be made):" + RESET)
         print(f"  Device:     {bitaxe_ip}")
         print(f"  Mode:       {benchmark_mode}")
-        print(f"  Start:      {initial_voltage}mV / {initial_frequency}MHz")
-        print(f"  Steps:      {voltage_increment}mV voltage, {frequency_increment}MHz frequency")
+        print(f"  Start:      {initial_voltage}{vunit()} / {initial_frequency}MHz")
+        print(f"  Steps:      {voltage_increment}{vunit()} voltage, {frequency_increment}MHz frequency")
         # Show the VR ceiling too. It is a real gate, and one that can bind before
         # the chip cap on boards where the regulator runs hotter than the die -
         # leaving it unprinted is how a sweep gets pushed past it unnoticed.
