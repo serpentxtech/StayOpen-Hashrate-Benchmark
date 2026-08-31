@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Benchmark output is per device and per run; results belong to whoever ran it,
+# not in the repository.
+*benchmark_results_*.json
+*benchmark_results_*.csv
