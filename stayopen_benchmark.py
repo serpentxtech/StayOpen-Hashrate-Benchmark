@@ -382,6 +382,11 @@ def window_error_count(samples):
     raw error count."""
     counts = [s['error_count'] for s in samples if s.get('error_count') is not None]
     if len(counts) < 2:
+        # Firmware reporting lifetime counters instead of a per-ASIC monitor
+        # carries the same figure in hwErrorCount.
+        reads = [s['counters'] for s in samples if s.get('counters')]
+        counts = [r[0] for r in reads]
+    if len(counts) < 2:
         return None
     total = 0
     for prev, cur in zip(counts, counts[1:]):
@@ -894,8 +899,27 @@ def _finalize_window(hash_rates, temperatures, power_consumptions, vr_temps,
         colour = GREEN if gate_note == "PASS" else RED
         extra = f", {error_count_delta} hw errors" if error_count_delta is not None else ""
         spread = f" (±{error_stats['std']:.1f})" if (error_stats and error_stats.get("std") is not None) else ""
-        method_label = "trimmed mean" if "trimmed" in error_method else "mean"
+        if "counter" in error_method:
+            # Not a mean of anything: errors divided by every result the chip
+            # produced in the window. Labelling it "mean" implied a rolling
+            # figure the firmware does not report.
+            method_label = "counter delta"
+        elif "trimmed" in error_method:
+            method_label = "trimmed mean"
+        else:
+            method_label = "mean"
         print(colour + f"Error Rate: {error_rate:.2f}%{spread} ({method_label}{extra}) [{gate_note} @ {max_error_rate:.1f}%]" + RESET)
+        # A rate is only as good as what it was divided by. On counter-reporting
+        # boards the denominator is nonces the chip returned, which on a BC01 is
+        # about thirteen a minute -- a short window can read 0.00% and mean very
+        # little. Say so rather than let a confident-looking figure stand.
+        if "counter" in error_method:
+            reads = [s['counters'] for s in error_window if s.get('counters')]
+            if len(reads) >= 2:
+                denom = error_source.window_denominator(reads[0], reads[-1])
+                warn = error_source.resolution_warning(denom, max_error_rate)
+                if warn:
+                    print(YELLOW + "  " + warn + RESET)
         if inconclusive:
             print(YELLOW + "  (inconclusive: mean is within the noise band of the ceiling; "
                            "treat this pass/fail as low-confidence)" + RESET)
@@ -1811,8 +1835,17 @@ def main():
     extend_on_variance = not args.no_extend_variance
     if args.benchmark_time is not None:
         benchmark_time = args.benchmark_time
-    elif args.check:
-        benchmark_time = 240   # a health check is quicker than a full 10-min window
+    elif args.check and profile["error_source"] == "rolling":
+        # A short health check is only sound where the firmware maintains the
+        # error rate itself: sampling an already-averaged figure for four
+        # minutes tells you what it has been doing for far longer.
+        #
+        # On counter-reporting firmware the rate is computed from what the chip
+        # produced during the window, and a BC01 produces about thirteen results
+        # a minute -- four minutes is thirty-odd, which cannot place a rate
+        # against a 3.5% ceiling. Those boards keep the profile window, and
+        # --benchmark-time still overrides it for a deliberately rough look.
+        benchmark_time = 240
     if args.voltage_step is not None:
         voltage_increment = args.voltage_step
     if args.frequency_step is not None:
