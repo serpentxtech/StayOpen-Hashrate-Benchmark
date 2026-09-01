@@ -818,7 +818,17 @@ def _finalize_window(hash_rates, temperatures, power_consumptions, vr_temps,
 
     # Hashrate: drop 3 high + 3 low as outliers when there is enough data. Its
     # standard deviation over that trimmed set measures how steady the combo is.
-    sorted_hashrates = sorted(hash_rates)
+    # Drop the warmup first, then trim outliers. Every other metric here already
+    # excludes the warmup; hashrate did not, and it is the one that needs it
+    # most: the reported figure is a rolling estimate, so after a reboot it
+    # spends minutes carrying the previous setting's value. A combination whose
+    # rate was climbing through the window read low, one whose rate was decaying
+    # read high, and efficiency divided post-warmup power by that number -- so a
+    # setting could be ranked above another on nothing but which direction its
+    # estimate happened to be moving.
+    chron_hashrates = (hash_rates[warmup_samples:]
+                       if len(hash_rates) > warmup_samples else hash_rates)
+    sorted_hashrates = sorted(chron_hashrates)
     trimmed_hashrates = sorted_hashrates[3:-3] if len(sorted_hashrates) > 6 else sorted_hashrates
     average_hashrate = sum(trimmed_hashrates) / len(trimmed_hashrates)
     hashrate_std = stddev(trimmed_hashrates)
@@ -1644,7 +1654,13 @@ def run_efficiency():
             print(GREEN + f"{voltage}{vunit()} still clears the ceiling - trying lower for efficiency." + RESET)
             voltage -= voltage_increment
         else:
-            print(YELLOW + f"{voltage}{vunit()} drops below the ceiling; leanest passer is "
+            # combo_passes() gates on error AND hashrate tolerance. Saying
+            # "drops below the ceiling" for either was misleading: on this
+            # silicon an undervolt fails by losing hashrate silently, with no
+            # hardware errors at all, and the message named the wrong cause.
+            why = ("hashrate below tolerance" if not res.get("hashrateWithinTolerance")
+                   else "error above the ceiling")
+            print(YELLOW + f"{voltage}{vunit()} rejected ({why}); leanest passer is "
                            f"{voltage + voltage_increment}{vunit()}." + RESET)
             break
 
