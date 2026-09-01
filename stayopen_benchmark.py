@@ -1210,7 +1210,7 @@ def results_filename(ext):
     if results_basename_override:
         return f"{results_basename_override}.{ext}"
     ip_address = bitaxe_ip.replace('http://', '').replace(':', '_')
-    return f"bitaxe_benchmark_results_{ip_address}_{START_TIME}.{ext}"
+    return f"stayopen_benchmark_results_{ip_address}_{START_TIME}.{ext}"
 
 
 def load_existing_results():
@@ -1719,6 +1719,12 @@ def run_soak(minutes):
     polls = max(1, minutes * 60 // poll)
     max_temp_seen = max_vr_seen = 0.0
     errs = []
+    # The soak watched temperature and error rate and never looked at hashrate,
+    # which on this silicon is the measurement that actually moves. An undervolt
+    # past the limit loses output quietly and produces no hardware errors at
+    # all, so a soak that ignores hashrate can report a setting as steady while
+    # it is delivering eleven percent less work than it should.
+    soak_hashrates = []
     # Counter-reporting firmware has no rolling percentage to sample, so the
     # soak used to watch temperature only and report the error as unavailable
     # for its whole run -- on the one measurement it exists to confirm.
@@ -1738,6 +1744,9 @@ def run_soak(minutes):
         c = error_source.read_counters(info)
         if c:
             counter_reads.append(c)
+        hr = info.get("hashRate")
+        if isinstance(hr, (int, float)) and hr > 0:
+            soak_hashrates.append(hr)
         elapsed = (i + 1) * poll
         # Running rate since the soak began, rather than the rate over one
         # thirty-second poll: at a BC01's output a single poll holds six or so
@@ -1751,7 +1760,8 @@ def run_soak(minutes):
             er_txt = f"{running:.2f}%"
         else:
             er_txt = "n/a"
-        print(YELLOW + f"  soak {elapsed // 60}m{elapsed % 60:02d}s: {t:.1f}°C  vr {vr:.0f}°C  err {er_txt}" + RESET)
+        print(YELLOW + f"  soak {elapsed // 60}m{elapsed % 60:02d}s: {t:.1f}°C  vr {vr:.0f}°C  "
+                       f"{int(hr) if isinstance(hr, (int, float)) and hr > 0 else '--':>5} GH/s  err {er_txt}" + RESET)
     mean_err = sum(errs) / len(errs) if errs else None
     if mean_err is None and len(counter_reads) >= 2:
         # The whole soak as one window: the largest denominator available, and
@@ -1762,6 +1772,24 @@ def run_soak(minutes):
         if warn:
             print(YELLOW + "  " + warn + RESET)
     issues = []
+
+    # Steady-state hashrate, warmup excluded like everywhere else. The first
+    # readings after the setting is applied still carry the previous one.
+    soak_hr = None
+    if len(soak_hashrates) > warmup_samples:
+        settled = sorted(soak_hashrates[warmup_samples:])
+        if len(settled) > 6:
+            settled = settled[3:-3]
+        soak_hr = sum(settled) / len(settled)
+        expected = default_frequency * ((small_core_count * asic_count) / 1000)             if (small_core_count and asic_count and default_frequency) else 0
+        if expected > 0:
+            pct = 100.0 * soak_hr / expected
+            print(GREEN + f"  steady hashrate {soak_hr:.0f} GH/s ({pct:.0f}% of the "
+                          f"{expected:.0f} GH/s this frequency should give)" + RESET)
+            if soak_hr < expected * 0.94:
+                issues.append(f"hashrate {soak_hr:.0f} GH/s is {100 - pct:.0f}% below "
+                              f"what this frequency should give")
+
     if max_temp_seen >= max_temp:
         issues.append(f"chip reached {max_temp_seen:.1f}°C (cap {max_temp})")
     if max_vr_seen >= max_vr_temp:

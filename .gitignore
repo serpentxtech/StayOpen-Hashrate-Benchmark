@@ -7,3 +7,5 @@ venv/
 # not in the repository.
 *benchmark_results_*.json
 *benchmark_results_*.csv
+stayopen_benchmark_results_*.json
+stayopen_benchmark_results_*.csv
