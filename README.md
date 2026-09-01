@@ -21,42 +21,51 @@ python stayopen_benchmark.py 192.168.1.50 --password YOURPASS --mode efficiency 
 ## Measured on a BC01
 
 One unit, Stay Open firmware, 750 MHz held fixed, 20-minute window per setting,
-20-minute soak on the winner. **This is one chip — treat it as a starting point,
-not a specification.**
+20-minute soak on the winner. **Two independent sweeps.** This is one chip —
+treat it as a starting point, not a specification.
 
-| Core voltage | Hashrate | Efficiency | Power | Chip | VR | HW errors |
-|---|---|---|---|---|---|---|
-| 120 cV (stock) | 1494 GH/s | 16.61 J/TH | **24.8 W** | 55.9 °C | 63.9 °C | 0.00% |
-| 118 cV | 1501 GH/s | 15.70 J/TH | 23.6 W | 54.3 °C | 62.4 °C | 0.00% |
-| 116 cV | 1483 GH/s | 15.30 J/TH | 22.7 W | 54.7 °C | 62.8 °C | 0.00% |
-| **114 cV** | 1528 GH/s | **13.92 J/TH** | **21.3 W** | 52.0 °C | 59.9 °C | 0.00% |
-| 112 cV — rejected | 1360 GH/s | 14.85 J/TH | 20.2 W | 50.4 °C | 58.2 °C | 0.00% |
+| Core voltage | Power | J/TH at rated | Chip | VR | HW errors |
+|---|---|---|---|---|---|
+| 120 cV (stock) | **24.8 W** | 16.2 | 56.0 °C | 64.0 °C | 0.00% |
+| 118 cV | 23.6 W | 15.4 | 54.5 °C | 62.6 °C | 0.00% |
+| 116 cV | 22.6 W | 14.8 | 54.4 °C | 62.4 °C | 0.00% |
+| **114 cV** | **21.1 W** | **13.8** | 51.1 °C | 58.9 °C | 0.00% |
+| 112 cV — rejected | 19.9 W | — | 48.9 °C | 56.1 °C | 0.00% |
 
-**114 cV took power from 24.8 W to 21.3 W, a 14% cut**, and held it through a
-20-minute soak at 53–54 °C with no errors.
+**114 cV took this unit from 24.8 W to 21.1 W — a 15% cut — at the same
+frequency and no hardware errors.** The 20-minute soak on the winner delivered
+**1548 GH/s, 101% of what the frequency should give**, at 53 °C with a 61 °C
+regulator.
 
-Two honest notes on that table. The power figures are solid — power was
-averaged with the warmup excluded throughout. The hashrate column was measured
-before the warmup fix below and carries some contamination, so read the
-efficiency column as approximately correct and the ranking as reliable rather
-than the decimals as exact.
+### Why the table quotes power, not hashrate
 
-## The finding worth reading before you tune anything
+The two inputs to J/TH are not equally trustworthy, and it took two sweeps to
+see it.
 
-**Every setting in that table reported 0.00% hardware errors — including the one
-that was rejected.**
+**Power is measured, and it repeats.** Two independent runs agreed to within
+0.3 W at every single setting.
 
-At 112 cV the chip lost 11% of its hashrate and produced no errors at all. It
-did not fail loudly. It quietly stopped delivering, and an operator watching
-only the error rate would have taken it as fine.
+**Hashrate is not measured, it is estimated** from shares found, so it carries
+real statistical noise. The same two runs disagreed by up to 5% on the same
+setting, and one 20-minute window reported 103% of what the frequency can
+physically produce.
 
-On this silicon an undervolt past the limit is a **silent hashrate loss, not an
-error storm.** That is why every gate here checks delivered hashrate against
-what the frequency should produce, why the soak measures hashrate as well as
-temperature, and why "no errors" on its own is not evidence that a setting is
-good.
+Dividing by that estimate imports the noise into J/TH: stock measured 16.60 in
+one run and 15.75 in the other, a spread of 0.85 J/TH from nothing but
+share-finding luck. Dividing by what the frequency *should* deliver removes it
+entirely — and is meaningful precisely when the setting was shown to deliver
+that, which is what the hashrate-tolerance gate establishes.
 
----
+So the tool prints both, and only offers the rated figure for settings that
+pass:
+
+```
+Efficiency: 14.31 J/TH
+  at rated hashrate: 13.79 J/TH (21.1 W / 1530 GH/s)
+```
+
+Quote the rated figure when comparing settings. Quote the measured one when you
+want to know what a specific window actually did.
 
 ## Why error rate before hashrate
 

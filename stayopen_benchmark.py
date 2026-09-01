@@ -903,7 +903,24 @@ def _finalize_window(hash_rates, temperatures, power_consumptions, vr_temps,
     if average_fan_speed is not None:
         rpm = f" ({average_fan_rpm:.0f} RPM)" if average_fan_rpm is not None else ""
         print(GREEN + f"Average Fan: {average_fan_speed:.0f}%{rpm}" + RESET)
+    # Two efficiency figures, because the two inputs are not equally reliable.
+    #
+    # Power is a direct measurement and repeats: two independent sweeps of the
+    # same board agreed to within 0.3 W at every setting. Hashrate is not
+    # measured, it is estimated from shares found, so it carries real statistical
+    # noise -- the same runs disagreed by up to 5%, and one window reported 103%
+    # of what the frequency can physically produce.
+    #
+    # Dividing by the estimate therefore imports that noise into J/TH. Dividing
+    # by what the frequency should deliver removes it, and is only meaningful
+    # where the setting was shown to deliver that -- which is exactly what the
+    # hashrate-tolerance gate establishes. So it is reported for combinations
+    # that pass, and withheld from those that do not.
     print(GREEN + f"Efficiency: {efficiency_jth:.2f} J/TH" + RESET)
+    if hashrate_within_tolerance and expected_basis > 0:
+        jth_at_rated = average_power / (expected_basis / 1_000)
+        print(GREEN + f"  at rated hashrate: {jth_at_rated:.2f} J/TH "
+                      f"({average_power:.1f} W / {expected_basis:.0f} GH/s)" + RESET)
     if error_rate is not None:
         gate_note = "PASS" if passes_error_gate(error_rate, max_error_rate) else "OVER CEILING"
         colour = GREEN if gate_note == "PASS" else RED
