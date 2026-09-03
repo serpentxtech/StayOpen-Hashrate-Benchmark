@@ -1742,6 +1742,9 @@ def run_soak(minutes):
     # all, so a soak that ignores hashrate can report a setting as steady while
     # it is delivering eleven percent less work than it should.
     soak_hashrates = []
+    # The firmware's own expectedHashrate, sampled alongside. See the basis
+    # calculation at the end of this function.
+    soak_fw_expected = []
     # Counter-reporting firmware has no rolling percentage to sample, so the
     # soak used to watch temperature only and report the error as unavailable
     # for its whole run -- on the one measurement it exists to confirm.
@@ -1764,6 +1767,9 @@ def run_soak(minutes):
         hr = info.get("hashRate")
         if isinstance(hr, (int, float)) and hr > 0:
             soak_hashrates.append(hr)
+        fw_exp = info.get("expectedHashrate")
+        if isinstance(fw_exp, (int, float)) and fw_exp > 0:
+            soak_fw_expected.append(fw_exp)
         elapsed = (i + 1) * poll
         # Running rate since the soak began, rather than the rate over one
         # thirty-second poll: at a BC01's output a single poll holds six or so
@@ -1798,7 +1804,20 @@ def run_soak(minutes):
         if len(settled) > 6:
             settled = settled[3:-3]
         soak_hr = sum(settled) / len(settled)
-        expected = default_frequency * ((small_core_count * asic_count) / 1000)             if (small_core_count and asic_count and default_frequency) else 0
+        # The basis has to be the setting being soaked, not the one the device
+        # happened to be running when the tool started. Using default_frequency
+        # here reported a BC04 soaking 750MHz as "117% of the 5222 GH/s this
+        # frequency should give" -- 5222 being the 640MHz figure it booted on.
+        # It was delivering 6117 against 6120, which is 100%.
+        #
+        # Prefer the firmware's own expectedHashrate, like the sweep does, and
+        # fall back to the live frequency rather than the starting one.
+        soak_expected_fw = (sum(soak_fw_expected[warmup_samples:]) /
+                            len(soak_fw_expected[warmup_samples:]))             if len(soak_fw_expected) > warmup_samples else None
+        soak_frequency = f if isinstance(f, (int, float)) and f > 0 else default_frequency
+        expected = soak_expected_fw or (
+            soak_frequency * ((small_core_count * asic_count) / 1000)
+            if (small_core_count and asic_count and soak_frequency) else 0)
         if expected > 0:
             pct = 100.0 * soak_hr / expected
             print(GREEN + f"  steady hashrate {soak_hr:.0f} GH/s ({pct:.0f}% of the "
