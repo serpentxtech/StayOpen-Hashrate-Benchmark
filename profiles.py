@@ -84,6 +84,46 @@ PROFILES = {
         # when a window was too short to resolve the ceiling regardless.
         "benchmark_time": 1200,
     },
+    "bc04": {
+        "label": "Hammer BC04 (four BM1370 in series, barrel jack)",
+        # Hundredths of a volt, like the BC01 -- but of the whole series string,
+        # not one domain. 460 is 4.60 V across four ASICs, about 1.15 V each. So
+        # the numbers look four times a BC01's and mean the same thing, and a
+        # step has to be four times as large to move a domain by the same amount:
+        # 4 here is the BC01's 1.
+        "voltage_unit": "cV",
+        "voltage_min": 400,       # 1.00 V per domain
+        "voltage_max": 480,       # 1.20 V per domain; parse_config clamps here
+        "voltage_step": 4,        # 0.01 V per domain
+        "voltage_default": 460,
+        "frequency_min": 400,
+        "frequency_max": 800,
+        "frequency_step": 25,
+        "frequency_default": 640,
+        # 12 V barrel jack, reported in millivolts. Measured 12.30 V idle and
+        # 12.125 V under 85 W, so the window is the supply's tolerance rather
+        # than a negotiation range.
+        "input_voltage_min": 10500,
+        "input_voltage_max": 13500,
+        # Not read from the device. VCORE_get_max_power() returns a hardcoded
+        # 1.2*40 on every board, so a BC04 reports a 48 W ceiling while drawing
+        # 77 W -- treating that as a limit fails every combination before it is
+        # measured. This figure is derived instead: 640 MHz at 460 draws 77 W,
+        # and the vendor's own top setting of 750/470 works out near 94 W, so
+        # 110 leaves headroom above anything the board ships with. It is not a
+        # supply nameplate. Lower it with --max-power if yours is smaller.
+        "max_power": 110,
+        "max_temp": 62,           # firmware cuts the hashboard at 71
+        "max_vr_temp": 86,
+        "error_source": "counters",  # hwErrorCount / noncesFound deltas
+        "auth": True,
+        "power_limit_source": "fixed",
+        # Ten minutes is plenty here, unlike on a BC01. Four ASICs return about
+        # 280 results a minute against a BC01's thirteen, so this window holds
+        # roughly 2800 -- enough to place the error rate against a 3.5% ceiling
+        # to a few tenths of a point.
+        "benchmark_time": 600,
+    },
 }
 
 # Kept in the same shape as the board entries so a caller can treat an unknown
@@ -118,6 +158,8 @@ def detect(info):
     model = str(info.get("DeviceModel") or "").strip().lower()
     if model.startswith("bc01"):
         return "bc01"
+    if model.startswith("bc04"):
+        return "bc04"
     if model:
         # A Hammer board we have no measured limits for. Say so rather than
         # quietly applying another board's voltage range to it.
