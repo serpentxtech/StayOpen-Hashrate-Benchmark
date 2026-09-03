@@ -3,8 +3,8 @@
 Finds the voltage and frequency a miner actually runs best at — judged on
 hardware error rate and delivered hashrate, not on the headline number.
 
-Works on Bitaxe-family boards and on Hammer BC01 miners running
-[Stay Open firmware](https://github.com/SerpentXSF/StayOpen-Miner-Firmware).
+Works on Bitaxe-family boards and on Hammer **BC01** and **BC04** miners
+running [Stay Open firmware](https://github.com/SerpentXSF/StayOpen-Miner-Firmware).
 
 ```bash
 pip install -r requirements.txt
@@ -14,6 +14,9 @@ python stayopen_benchmark.py 192.168.1.50
 
 # Hammer BC01 on Stay Open firmware
 python stayopen_benchmark.py 192.168.1.50 --password YOURPASS --mode efficiency --voltage-step 2 --soak 20
+
+# Hammer BC04 (the profile's own step and window are already right for it)
+python stayopen_benchmark.py 192.168.1.50 --password YOURPASS --mode efficiency --soak 20
 ```
 
 ---
@@ -67,6 +70,45 @@ Efficiency: 14.31 J/TH
 Quote the rated figure when comparing settings. Quote the measured one when you
 want to know what a specific window actually did.
 
+## Measured on a BC04
+
+One unit, Stay Open firmware, 640 MHz held fixed, 10-minute window per setting,
+20-minute soak on the winner. Again one chip, and again a starting point rather
+than a specification.
+
+| Core voltage | Power | J/TH measured | J/TH at rated | Hashrate | HW errors |
+|---|---|---|---|---|---|
+| 460 cV (start) | **77.1 W** | 14.52 | 14.77 | 5312 GH/s (102%) | 0.00% |
+| 456 cV | 75.9 W | 14.26 | 14.53 | 5322 GH/s (102%) | 0.00% |
+| 452 cV | 74.1 W | 14.64 | 14.18 | 5060 GH/s (97%) | 0.00% |
+| **448 cV** | **71.6 W** | **14.01** | **13.70** | 5107 GH/s (98%) | 0.00% |
+| 444 cV | 70.2 W | 14.23 | 13.43 | 4931 GH/s (94%) | 0.00% |
+| 440 cV — rejected | ~68 W | — | — | 4618 GH/s (**88%**) | 0.00% |
+
+The 20-minute soak on 448 cV held **5081 GH/s, 97% of what the frequency should
+give**, at 51 °C with a 56 °C regulator and no hardware errors.
+
+**Be honest about the size of this win.** Power falls 77.1 W to 71.6 W, about
+7%, but delivered hashrate falls from 102% of rated to 97% — so the real-world
+figure, measured J/TH, improves 14.52 to 14.01, about 3.5%. The rated column
+shows 7.2% because it divides by a hashrate the setting did not quite deliver.
+
+That is a much smaller prize than the BC01's, and the reason is not a defect in
+either: **a BC04 ships closer to its efficiency optimum than a BC01 does.** The
+BC01 gave up 15% of its power for nothing at all; there is no equivalent free
+lunch here.
+
+### The trap this board shares with the BC01
+
+Look at the 440 cV row. The chip lost **11.6% of its hashrate at a 0.00%
+hardware error rate**, and there is no J/TH figure offered for it at all.
+
+That is the whole argument for gating on hashrate as well as errors. An
+aggressive undervolt does not necessarily make a chip produce *bad* work — it
+can simply make it produce *less*, and every hardware-error check will call
+that perfectly healthy. Selecting on error rate alone picks 440 cV and reports
+a chip in excellent health that quietly throws away an eighth of its output.
+
 ## Why error rate before hashrate
 
 The obvious way to tune is to try settings and keep the fastest. That picks
@@ -83,17 +125,18 @@ implies.
 
 All of it lives in `profiles.py`, one entry per board.
 
-| | Bitaxe | Hammer BC01 |
-|---|---|---|
-| Core voltage | 1000–1400 mV, step 20 | **100–130 cV**, step 1 |
-| Input rail | ~5 V | **~15 V**, USB-PD |
-| Power ceiling | 40 W, barrel jack | **negotiated PD contract** |
-| Chip temp cap | 66 °C | 62 °C |
-| Error rate from | `errorPercentage` | `hwErrorCount` / `noncesFound` |
-| Authentication | none | required |
-| Default window | 10 min | **20 min** |
+| | Bitaxe | Hammer BC01 | Hammer BC04 |
+|---|---|---|---|
+| Core voltage | 1000–1400 mV, step 20 | **100–130 cV**, step 1 | **400–480 cV**, step 4 |
+| ASIC domains | 1 | 1 | **4 in series** |
+| Input rail | ~5 V | **~15 V**, USB-PD | **~12 V**, barrel jack |
+| Power ceiling | 40 W, barrel jack | **negotiated PD contract** | **110 W, fixed** |
+| Chip temp cap | 66 °C | 62 °C | 62 °C |
+| Error rate from | `errorPercentage` | `hwErrorCount` / `noncesFound` | same counters |
+| Authentication | none | required | required |
+| Default window | 10 min | **20 min** | **10 min** |
 
-Four of those are not preferences.
+Five of those are not preferences.
 
 **The input rail ends the run if it is wrong.** A BC01 reports about 14900 mV.
 Against a 4800–5500 window every sample lands out of range and each combination
@@ -102,6 +145,20 @@ aborts with `INPUT_VOLTAGE_OUT_OF_RANGE` before measuring anything.
 **Voltage units differ.** BC01 core voltage is hundredths of a volt for one ASIC
 domain — 120 means 1.20 V — and the firmware clamps outside 100–130 silently. A
 step of 20 crosses the whole legal range.
+
+**And the same unit can mean a different quantity.** A BC04 also reports
+hundredths of a volt, but of four ASICs in series rather than one domain: 460 is
+4.60 V, about 1.15 V each. The numbers look four times a BC01's and mean the
+same thing, so moving one domain by 0.01 V means moving the string by 0.04 —
+which is why the BC04 step is 4 where the BC01's is 1. A step of 1 there
+measures four settings that are practically the same.
+
+**A reported ceiling can be a constant.** The BC04 has no PD contract, and its
+firmware's `VCORE_get_max_power()` returns a hardcoded `1.2*40` on every board —
+so a BC04 reports a 48 W ceiling while drawing 77 W. Believing it fails every
+combination on power before anything is measured. The BC04 profile therefore
+carries a fixed ceiling derived from measurement, not read from the device. It
+is not a supply nameplate; lower it with `--max-power` if yours is smaller.
 
 **Power is a contract, not a budget.** A BC01 draws through a USB-PD contract
 negotiated at boot. Exceeding it browns the board out rather than heating it, so
@@ -125,6 +182,23 @@ when a window was too short rather than stating a verdict it cannot support:
 only 40 results in the window; the error rate is uncertain to about
 +/-2.9% against a 3.5% ceiling -- lengthen the window
 ```
+
+A BC04 does not have this problem. Four ASICs return about **280 results a
+minute**, so a ten-minute window holds roughly 2800 and places the rate to a
+few tenths of a point rather than to a point or so.
+
+The hashrate estimate improves too, but less than that suggests, and it is
+worth being precise about how much. A single `--check` measured 5214 GH/s
+against 5222 expected — 99.8%, with measured and rated efficiency agreeing to
+0.03 J/TH, where two BC01 runs differed by 0.85. But across a sweep the
+residual noise is still enough to invert two neighbouring settings: 452cV
+measured 5060 GH/s and 448cV measured 5107, which is voltage going down and
+hashrate going up. That is not physical.
+
+So the caution below stands on this board as well. The measured J/TH column
+from that run reads 14.52, 14.26, 14.64, 14.01, 14.23 — up and down — while
+the rated column falls cleanly at 14.77, 14.53, 14.18, 13.70, 13.43. Quote the
+rated figure when comparing settings, on either board.
 
 ## Modes
 

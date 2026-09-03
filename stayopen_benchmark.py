@@ -1993,7 +1993,11 @@ def main():
         load_existing_results()
 
     print(RED + "\nDISCLAIMER:" + RESET)
-    print("This tool will stress test your Bitaxe by running it at various voltages and frequencies.")
+    # The board name, not "Bitaxe". This tool runs on more than one board
+    # now, and a BC04 owner being warned about their Bitaxe reads as a
+    # tool that does not know what it is connected to.
+    print(f"This tool will stress test your {profile['label']} by running it at "
+          "various voltages and frequencies.")
     print("While safeguards are in place, running hardware outside of standard parameters carries inherent risks.")
     print("Use this tool at your own risk. The author(s) are not responsible for any damage to your hardware.")
     print("\nNOTE: Ambient temperature significantly affects these results. The optimal settings found may not")
