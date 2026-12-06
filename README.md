@@ -4,7 +4,7 @@ Finds the voltage and frequency a miner actually runs best at — judged on
 hardware error rate and delivered hashrate, not on the headline number.
 
 Works on Bitaxe-family boards and on Hammer **BC01** and **BC04** miners
-running [Stay Open firmware](https://github.com/SerpentXSF/StayOpen-Miner-Firmware).
+running [Stay Open firmware](https://gitlab.com/decentralized-mining/StayOpen-Miner-Firmware).
 
 ```bash
 pip install -r requirements.txt
